@@ -3,7 +3,9 @@ package com.vani.app.ui
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -14,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -48,6 +51,8 @@ class MainActivity : ComponentActivity() {
         window.decorView.setBackgroundColor(bg)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = !isDark
+                if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+                hideBars()
         web = WebView(this).apply {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.allowFileAccess = true
             setBackgroundColor(bg); overScrollMode = WebView.OVER_SCROLL_NEVER
@@ -57,7 +62,7 @@ class MainActivity : ComponentActivity() {
         web.addJavascriptInterface(bridge, "VaniNative")
         setContentView(web)
         ViewCompat.setOnApplyWindowInsetsListener(web) { v, i ->
-            val b = i.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            val b = i.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             v.setPadding(b.left, b.top, b.right, b.bottom); i
         }
         loadUi()
@@ -79,7 +84,13 @@ class MainActivity : ComponentActivity() {
     }
 
     fun loadUi() { if (customUi.exists()) web.loadUrl("file://" + customUi.absolutePath) else web.loadUrl("file:///android_asset/ui/index.html") }
-    override fun onResume() { super.onResume(); if (::bridge.isInitialized) bridge.emit("resume", JsonNull) }
+    private fun hideBars() {
+            val c = WindowCompat.getInsetsController(window, window.decorView)
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideBars() }
+        override fun onResume() { super.onResume(); hideBars(); if (::bridge.isInitialized) bridge.emit("resume", JsonNull) }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
     private fun handleIntent(i: Intent?) { i?.getStringExtra("listen")?.let { src -> window.decorView.post { VaniApp.get(this).controller.startListening(src) } } }
     override fun onDestroy() { web.removeJavascriptInterface("VaniNative"); web.destroy(); super.onDestroy() }
