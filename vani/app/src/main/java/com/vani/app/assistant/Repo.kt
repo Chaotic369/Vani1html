@@ -59,24 +59,24 @@ class Repo(private val ctx: Context, private val dao: VaniDao) {
     }
 
     /**
-         * Finds [name] in the contacts and returns (display name, full international number digits) for wa.me links.
-         * Prefers the number WhatsApp itself stored for the contact; falls back to a phone number saved with a "+" country code.
-         */
-        fun whatsappNumber(name: String): Pair<String, String>? {
-            if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED || name.isBlank()) return null
-            ctx.contentResolver.query(ContactsContract.Data.CONTENT_URI,
-                arrayOf(ContactsContract.Data.DISPLAY_NAME, ContactsContract.Data.DATA1),
-                "${ContactsContract.Data.MIMETYPE}=? AND ${ContactsContract.Data.DISPLAY_NAME} LIKE ?",
-                arrayOf("vnd.android.cursor.item/vnd.com.whatsapp.profile", "%$name%"), null)?.use { c ->
-                while (c.moveToNext()) {
-                    val digits = (c.getString(1) ?: continue).substringBefore("@").filter(Char::isDigit)
-                    if (digits.length >= 8) return (c.getString(0) ?: name) to digits
-                }
+     * Finds [name] in the contacts and returns (display name, full international number digits) for wa.me links.
+     * Prefers the number WhatsApp itself stored for the contact; falls back to a phone number saved with a "+" country code.
+     */
+    fun whatsappNumber(name: String): Pair<String, String>? {
+        if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED || name.isBlank()) return null
+        ctx.contentResolver.query(ContactsContract.Data.CONTENT_URI,
+            arrayOf(ContactsContract.Data.DISPLAY_NAME, ContactsContract.Data.DATA1),
+            "${ContactsContract.Data.MIMETYPE}=? AND ${ContactsContract.Data.DISPLAY_NAME} LIKE ?",
+            arrayOf("vnd.android.cursor.item/vnd.com.whatsapp.profile", "%$name%"), null)?.use { c ->
+            while (c.moveToNext()) {
+                val digits = (c.getString(1) ?: continue).substringBefore("@").filter(Char::isDigit)
+                if (digits.length >= 8) return (c.getString(0) ?: name) to digits
             }
-            return searchContacts(name).firstOrNull { it.number.trim().startsWith("+") }?.let { it.name to it.number.filter(Char::isDigit) }
         }
+        return searchContacts(name).firstOrNull { it.number.trim().startsWith("+") }?.let { it.name to it.number.filter(Char::isDigit) }
+    }
 
-        // ---- versioned JSON export / import ----
+    // ---- versioned JSON export / import ----
     suspend fun exportJson(): String { val (a, ac, al) = snapshot(); return AppJson.encodeToString(ExportBundle(1, a, ac, al)) }
 
     /** @return human summary; throws on unsupported version. */
