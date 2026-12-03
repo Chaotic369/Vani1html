@@ -60,11 +60,11 @@ class SafetyTest {
     @Test fun flagsRiskyWords() = assertTrue(Safety.isRisky("Delete message for everyone", emptyList()))
     @Test fun doesNotFlagSubstrings() = assertFalse(Safety.isRisky("Open spending dashboard", emptyList()))
     @Test fun looksAtStepText() = assertTrue(Safety.isRisky("x", listOf(Step(StepType.TAP, Target(text = "Send")))))
-    }
+}
 
-    class MessageIntentTest {
-        private val m = IntentMatcher(listOf(AppDef("com.whatsapp", "WhatsApp")), emptyList(), emptyList())
-        @Test fun openAppThenMessageKeepsCase() = assertEquals("RCB Hai done", (m.match("open WhatsApp message RCB Hai done") as LocalIntent.Message).rest)
-        @Test fun plainMessage() = assertEquals("Rahul hi there", (m.match("Vani, message Rahul hi there") as LocalIntent.Message).rest)
-        @Test fun otherAppIsNotWhatsApp() = assertEquals(LocalIntent.None, m.match("open spotify message x"))
+class MessageIntentTest {
+    private val m = IntentMatcher(listOf(AppDef("com.whatsapp", "WhatsApp")), emptyList(), emptyList())
+    @Test fun openAppThenMessageKeepsCase() = assertEquals("RCB Hai done", (m.match("open WhatsApp message RCB Hai done") as LocalIntent.Message).rest)
+    @Test fun plainMessage() = assertEquals("Rahul hi there", (m.match("Vani, message Rahul hi there") as LocalIntent.Message).rest)
+    @Test fun otherAppIsNotWhatsApp() = assertEquals(LocalIntent.None, m.match("open spotify message x"))
 }
