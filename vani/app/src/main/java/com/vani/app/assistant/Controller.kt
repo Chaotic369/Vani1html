@@ -69,8 +69,8 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
                 is LocalIntent.NeedsSetup -> set { it.copy(status = "Idle", error = "“${m.action.name}” has no steps yet. Open Actions and tap Set up.") }
                 is LocalIntent.OpenApp -> stage("Open ${m.app.label}", listOf(Step(StepType.LAUNCH, value = m.app.packageName)), emptyMap(), null, false)
                 is LocalIntent.CallContact -> call(m.alias)
-                                is LocalIntent.Message -> sendMessage(m.rest, m.packageName, aliases)
-                LocalIntent.None -> askGemini(command, apps)
+                is LocalIntent.Message -> sendMessage(m.rest, m.packageName, aliases)
+                LocalIntent.None -> askGemini(command, withContext(Dispatchers.IO) { repo.installedApps().map { AppDef(it.packageName, it.label) } }.ifEmpty { apps })
             }
         }
     }
@@ -101,12 +101,12 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
         runJob = scope.launch {
             set { it.copy(running = true, error = null, status = "Running: $title", log = steps.map { s -> LogLine(describeStep(InputTemplate.apply(s, inputs)), ' ') }) }
             onStatus?.invoke("Running: $title")
-                        if (openIntent != null && runCatching { ctx.startActivity(openIntent) }.isFailure) {
-                            val msg = "Could not open the app. Is it installed?"
-                            repo.log(title, false, msg)
-                            set { it.copy(running = false, status = "Failed", error = msg) }; onStatus?.invoke(null); return@launch
-                        }
-                        var failure: String? = null
+            if (openIntent != null && runCatching { ctx.startActivity(openIntent) }.isFailure) {
+                val msg = "Could not open the app. Is it installed?"
+                repo.log(title, false, msg)
+                set { it.copy(running = false, status = "Failed", error = msg) }; onStatus?.invoke(null); return@launch
+            }
+            var failure: String? = null
             try {
                 failure = StepExecutor(svc.driver()).run(steps, inputs) { ev ->
                     when (ev) {
@@ -139,48 +139,48 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
     }
 
     /** Built-in WhatsApp message: no setup needed. Opens the chat with the text pre-filled, then taps Send. */
-        private suspend fun sendMessage(rest: String, preferredPkg: String, aliases: List<ContactAlias>) {
-            val pkg = listOf(preferredPkg, "com.whatsapp.w4b").firstOrNull { repo.isInstalled(it) }
-            if (pkg == null) { set { it.copy(status = "Idle", error = "WhatsApp is not installed.") }; return }
-            val words = rest.split(Regex("\\s+")).filter { it.isNotBlank() }
-            var hit: Pair<String, String>? = null; var text = ""
-            // The contact name is the longest start of the sentence that matches a contact; the rest is the message.
-            for (k in words.size - 1 downTo 1) {
-                val name = words.take(k).joinToString(" ")
-                val found = aliases.firstOrNull { it.alias.equals(name, true) || it.contactName.equals(name, true) }
-                    ?.number?.takeIf { it.trim().startsWith("+") }?.let { name to it.filter(Char::isDigit) }
-                    ?: withContext(Dispatchers.IO) { repo.whatsappNumber(name) }
-                if (found != null) { hit = found; text = words.drop(k).joinToString(" "); break }
-            }
-            val who = hit?.first; val num = hit?.second
-            val msg = text.replace(Regex("^(saying|that|says)\\s+", RegexOption.IGNORE_CASE), "").trim()
-            if (who == null || num == null || msg.isBlank()) {
-                val hint = if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) "Allow Contacts in Settings > Permissions."
-                    else "Say it like: message <contact name> <your message>. The contact needs a +country-code number or to be on WhatsApp."
-                set { it.copy(status = "Idle", error = "Could not work out who to message and what to say. $hint") }; return
-            }
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$num?text=" + Uri.encode(msg))).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val send = Step(StepType.TAP, Target(viewId = "$pkg:id/send", contentDesc = "Send"), timeoutMs = 8000)
-            stage("Send \u201C$msg\u201D to $who on WhatsApp", listOf(send), emptyMap(), null, false, intent)
+    private suspend fun sendMessage(rest: String, preferredPkg: String, aliases: List<ContactAlias>) {
+        val pkg = listOf(preferredPkg, "com.whatsapp.w4b").firstOrNull { repo.isInstalled(it) }
+        if (pkg == null) { set { it.copy(status = "Idle", error = "WhatsApp is not installed.") }; return }
+        val words = rest.split(Regex("\\s+")).filter { it.isNotBlank() }
+        var hit: Pair<String, String>? = null; var text = ""
+        // The contact name is the longest start of the sentence that matches a contact; the rest is the message.
+        for (k in words.size - 1 downTo 1) {
+            val name = words.take(k).joinToString(" ")
+            val found = aliases.firstOrNull { it.alias.equals(name, true) || it.contactName.equals(name, true) }
+                ?.number?.takeIf { it.trim().startsWith("+") }?.let { name to it.filter(Char::isDigit) }
+                ?: withContext(Dispatchers.IO) { repo.whatsappNumber(name) }
+            if (found != null) { hit = found; text = words.drop(k).joinToString(" "); break }
         }
+        val who = hit?.first; val num = hit?.second
+        val msg = text.replace(Regex("^(saying|that|says)\\s+", RegexOption.IGNORE_CASE), "").trim()
+        if (who == null || num == null || msg.isBlank()) {
+            val hint = if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) "Allow Contacts in Settings > Permissions."
+                else "Say it like: message <contact name> <your message>. The contact needs a +country-code number or to be on WhatsApp."
+            set { it.copy(status = "Idle", error = "Could not work out who to message and what to say. $hint") }; return
+        }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$num?text=" + Uri.encode(msg))).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val send = Step(StepType.TAP, Target(viewId = "$pkg:id/send", contentDesc = "Send"), timeoutMs = 8000)
+        stage("Send \u201C$msg\u201D to $who on WhatsApp", listOf(send), emptyMap(), null, false, intent)
+    }
 
-        private suspend fun askGemini(command: String, apps: List<AppDef>) {
+    private suspend fun askGemini(command: String, apps: List<AppDef>) {
         set { it.copy(thinking = true, status = "Asking Gemini…") }
         try {
             val model = settings.prefs.first().model
-                        val installed = apps.map { it.packageName }.toSet()
-                        val first = gemini.plan(command, apps, model)
-                        val r1 = PlanValidator.validate(first, installed)
-                        // One automatic retry: tell Gemini exactly what was wrong with its first plan.
-                        val (plan, result) = if (r1 is PlanResult.Invalid) {
-                            set { it.copy(status = "Fixing the plan…") }
-                            val second = gemini.plan(command + "\nYour previous plan was rejected: " + r1.errors.joinToString(" ") + " Return a corrected plan.", apps, model)
-                            second to PlanValidator.validate(second, installed)
-                        } else first to r1
-                        when (result) {
-                            is PlanResult.Ok -> { set { it.copy(thinking = false) }; stage(plan.summary.ifBlank { command }, result.steps, emptyMap(), null, true) }
-                            is PlanResult.Invalid -> set { it.copy(thinking = false, status = "Idle", error = "Gemini's plan was rejected: " + result.errors.joinToString(" ")) }
-                        }
+            val installed = apps.map { it.packageName }.toSet()
+            val first = gemini.plan(command, apps, model)
+            val r1 = PlanValidator.validate(first, installed)
+            // One automatic retry: tell Gemini exactly what was wrong with its first plan.
+            val (plan, result) = if (r1 is PlanResult.Invalid) {
+                set { it.copy(status = "Fixing the plan…") }
+                val second = gemini.plan(command + "\nYour previous plan was rejected: " + r1.errors.joinToString(" ") + " Return a corrected plan.", apps, model)
+                second to PlanValidator.validate(second, installed)
+            } else first to r1
+            when (result) {
+                is PlanResult.Ok -> { set { it.copy(thinking = false) }; stage(plan.summary.ifBlank { command }, result.steps, emptyMap(), null, true) }
+                is PlanResult.Invalid -> set { it.copy(thinking = false, status = "Idle", error = "Gemini's plan was rejected: " + result.errors.joinToString(" ")) }
+            }
         } catch (e: GeminiException) {
             set { it.copy(thinking = false, status = "Idle", error = e.message + (e.retryAfterSec?.let { " Retry in ${it}s." } ?: "")) }
         }
