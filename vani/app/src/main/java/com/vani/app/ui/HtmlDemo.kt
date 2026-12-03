@@ -24,13 +24,13 @@ import androidx.compose.material3.Surface
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 Row(Modifier.padding(12.dp)) { Pill("Close demo", primary = true) { onClose() } }
-                AndroidView(Modifier.weight(1f).fillMaxWidth(), factory = { c ->
+                AndroidView(factory = { c ->
                     WebView(c).apply {
                         settings.javaScriptEnabled = true; settings.domStorageEnabled = true
                         webViewClient = WebViewClient()
                         loadUrl("file:///android_asset/ui-demo.html")
                     }
-                })
+                }, modifier = Modifier.weight(1f).fillMaxWidth())
             }
         }
     }
