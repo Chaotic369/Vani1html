@@ -1,0 +1,75 @@
+package com.vani.app.assistant
+
+import com.vani.app.data.*
+
+sealed interface LocalIntent {
+    data class RunAction(val action: ActionDef, val inputs: Map<String, String>) : LocalIntent
+    data class NeedInputs(val action: ActionDef, val known: Map<String, String>, val missing: List<String>) : LocalIntent
+    data class OpenApp(val app: AppDef) : LocalIntent
+    data class CallContact(val alias: ContactAlias) : LocalIntent
+    data class NeedsSetup(val action: ActionDef) : LocalIntent
+    data object None : LocalIntent
+}
+
+/** Local, AI-free matching: saved actions, "open <app>", and contact shortcuts. */
+class IntentMatcher(
+    private val apps: List<AppDef>, private val actions: List<ActionDef>, private val aliases: List<ContactAlias>,
+) {
+    private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}\\{\\} ]"), " ").replace(Regex("\\s+"), " ").trim()
+    private val fillers = Regex("^(vani|hey vani|ok vani|please|can you|could you)\\s+")
+
+    fun match(raw: String): LocalIntent {
+        var c = norm(raw)
+        while (fillers.containsMatchIn(c)) c = c.replace(fillers, "")
+        if (c.isBlank()) return LocalIntent.None
+
+        // 1. contact shortcuts: "call mom"
+        Regex("^(call|phone|ring)\\s+(.+)$").find(c)?.let { m ->
+            val who = m.groupValues[2]
+            aliases.firstOrNull { norm(it.alias) == who } ?: aliases.firstOrNull { norm(it.contactName) == who }
+                ?.let { return LocalIntent.CallContact(it) }
+        }
+        // 2. saved actions: phrase or "<name> [on|in <app>]", extracting {inputs} from the remainder
+        var best: Triple<ActionDef, Map<String, String>, Int>? = null
+        for (a in actions) {
+            val app = apps.firstOrNull { it.packageName == a.packageName }
+            for (phrase in listOf(a.name) + a.phrases) {
+                val p = norm(phrase)
+                if (p.isBlank()) continue
+                val (ok, inputs) = matchPhrase(p, c, a, app)
+                if (ok && (best == null || p.length > best.third)) best = Triple(a, inputs, p.length)
+            }
+        }
+        best?.let { (a, known, _) ->
+            if (!a.isDefined) return LocalIntent.NeedsSetup(a)
+            val missing = a.inputs.filter { known[it].isNullOrBlank() }
+            return if (missing.isEmpty()) LocalIntent.RunAction(a, known) else LocalIntent.NeedInputs(a, known, missing)
+        }
+        // 3. "open <app>"
+        Regex("^(open|launch|start)\\s+(.+)$").find(c)?.let { m ->
+            val q = m.groupValues[2]
+            (apps.firstOrNull { norm(it.label) == q } ?: apps.firstOrNull { norm(it.label).startsWith(q) } ?: apps.firstOrNull { it.packageName == q })
+                ?.let { return LocalIntent.OpenApp(it) }
+        }
+        return LocalIntent.None
+    }
+
+    private fun matchPhrase(p: String, c: String, a: ActionDef, app: AppDef?): Pair<Boolean, Map<String, String>> {
+        val vars = a.inputs
+        if (vars.isEmpty()) {
+            val suffix = app?.let { norm(it.label) }
+            val ok = c == p || (suffix != null && (c == "$p on $suffix" || c == "$p in $suffix" || c == "$suffix $p"))
+            return ok to emptyMap()
+        }
+        // Build a regex from the phrase: each {var} becomes a capture group; literal text must match.
+        val parts = Regex("\\{([^}]+)\\}").split(p)
+        val names = Regex("\\{([^}]+)\\}").findAll(p).map { it.groupValues[1].trim() }.toList()
+        val rx = Regex("^" + parts.joinToString("(.+?)") { Regex.escape(it) } + "(?: (?:on|in) ${Regex.escape(app?.let { norm(it.label) } ?: "")})?$")
+        val m = rx.find(c)
+        if (m != null && names.isNotEmpty()) return true to names.indices.associate { names[it] to m.groupValues[it + 1].trim() }
+        // action named without variables in the sentence ("send message"): match literal prefix, inputs missing
+        val literal = parts.joinToString(" ").trim()
+        if (literal.isNotBlank() && (c == literal || c.startsWith("$literal "))) return true to emptyMap()
+        return false to emptyMap()
+    }
+}
