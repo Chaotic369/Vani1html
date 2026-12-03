@@ -18,20 +18,26 @@ class IntentMatcher(
     private val apps: List<AppDef>, private val actions: List<ActionDef>, private val aliases: List<ContactAlias>,
 ) {
     private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}\\{\\} ]"), " ").replace(Regex("\\s+"), " ").trim()
+    /** Same cleanup as [norm] but keeps the user's capitalisation, so extracted inputs (names, message text) stay as typed. */
+    private fun normKeep(s: String) = s.replace(Regex("[^\\p{L}\\p{N}\\{\\} ]"), " ").replace(Regex("\\s+"), " ").trim()
     private val fillers = Regex("^(vani|hey vani|ok vani|please|can you|could you)\\s+")
     private val rawFillers = Regex("""^(?:(?:hey |ok )?vani[,\s]+)?(?:(?:please|can you|could you)\s+)*""", RegexOption.IGNORE_CASE)
     private val messageRx = Regex("""^(?:(?:open|launch|start)\s+(\w+)\s+(?:and\s+)?)?(?:send\s+(?:a\s+)?(?:message|msg|text)(?:\s+to)?|message|msg|text|whatsapp)\s+(.+)$""", RegexOption.IGNORE_CASE)
 
     fun match(raw: String): LocalIntent {
         var c = norm(raw)
+        val c0Len = c.length
+        val keepFull = normKeep(raw)
         while (fillers.containsMatchIn(c)) c = c.replace(fillers, "")
         if (c.isBlank()) return LocalIntent.None
+        // original-case twin of c (only a prefix was removed, so it is the same-length suffix)
+        val cKeep = if (keepFull.length == c0Len) keepFull.takeLast(c.length) else c
 
         // 1. contact shortcuts: "call mom"
         Regex("^(call|phone|ring)\\s+(.+)$").find(c)?.let { m ->
             val who = m.groupValues[2]
-            aliases.firstOrNull { norm(it.alias) == who } ?: aliases.firstOrNull { norm(it.contactName) == who }
-                ?.let { return LocalIntent.CallContact(it) }
+            val hit = aliases.firstOrNull { norm(it.alias) == who } ?: aliases.firstOrNull { norm(it.contactName) == who }
+            if (hit != null) return LocalIntent.CallContact(hit)
         }
         // 2. saved actions: phrase or "<name> [on|in <app>]", extracting {inputs} from the remainder
         var best: Triple<ActionDef, Map<String, String>, Int>? = null
@@ -40,7 +46,7 @@ class IntentMatcher(
             for (phrase in listOf(a.name) + a.phrases) {
                 val p = norm(phrase)
                 if (p.isBlank()) continue
-                val (ok, inputs) = matchPhrase(p, c, a, app)
+                val (ok, inputs) = matchPhrase(p, c, cKeep, a, app)
                 if (ok && (best == null || p.length > best.third)) best = Triple(a, inputs, p.length)
             }
         }
@@ -64,7 +70,7 @@ class IntentMatcher(
         return LocalIntent.None
     }
 
-    private fun matchPhrase(p: String, c: String, a: ActionDef, app: AppDef?): Pair<Boolean, Map<String, String>> {
+    private fun matchPhrase(p: String, c: String, cKeep: String, a: ActionDef, app: AppDef?): Pair<Boolean, Map<String, String>> {
         val vars = a.inputs
         if (vars.isEmpty()) {
             val suffix = app?.let { norm(it.label) }
@@ -76,7 +82,10 @@ class IntentMatcher(
         val names = Regex("\\{([^}]+)\\}").findAll(p).map { it.groupValues[1].trim() }.toList()
         val rx = Regex("^" + parts.joinToString("(.+?)") { Regex.escape(it) } + "(?: (?:on|in) ${Regex.escape(app?.let { norm(it.label) } ?: "")})?$")
         val m = rx.find(c)
-        if (m != null && names.isNotEmpty()) return true to names.indices.associate { names[it] to m.groupValues[it + 1].trim() }
+        if (m != null && names.isNotEmpty()) return true to names.indices.associate { i ->
+            val g = m.groups[i + 1]!!
+            names[i] to (if (cKeep.length == c.length) cKeep.substring(g.range.first, g.range.last + 1) else g.value).trim()
+        }
         // action named without variables in the sentence ("send message"): match literal prefix, inputs missing
         val literal = parts.joinToString(" ").trim()
         if (literal.isNotBlank() && (c == literal || c.startsWith("$literal "))) return true to emptyMap()
