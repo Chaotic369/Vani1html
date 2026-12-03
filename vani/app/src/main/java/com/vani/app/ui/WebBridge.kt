@@ -178,10 +178,10 @@ class WebBridge(private val a: MainActivity) {
         "draft" -> {
             val pkg = q.str("p"); val label = app.repo.snapshot().first.firstOrNull { it.packageName == pkg }?.label ?: pkg
             val model = app.settings.prefs.first().model; val cmd = "In $label ($pkg): ${q.str("text")}"
-                        val first = PlanValidator.validate(app.gemini.plan(cmd, listOf(AppDef(pkg, label)), model), setOf(pkg))
-                        // One automatic retry that tells Gemini exactly what was wrong with its first plan.
-                        val result = if (first is PlanResult.Invalid) PlanValidator.validate(app.gemini.plan(cmd + "\nYour previous plan was rejected: " + first.errors.joinToString(" ") + " Return a corrected plan.", listOf(AppDef(pkg, label)), model), setOf(pkg)) else first
-                        when (result) { is PlanResult.Ok -> enc(result.steps); is PlanResult.Invalid -> throw IllegalStateException(result.errors.joinToString(" ")) }
+            val first = PlanValidator.validate(app.gemini.plan(cmd, listOf(AppDef(pkg, label)), model), setOf(pkg))
+            // One automatic retry that tells Gemini exactly what was wrong with its first plan.
+            val result = if (first is PlanResult.Invalid) PlanValidator.validate(app.gemini.plan(cmd + "\nYour previous plan was rejected: " + first.errors.joinToString(" ") + " Return a corrected plan.", listOf(AppDef(pkg, label)), model), setOf(pkg)) else first
+            when (result) { is PlanResult.Ok -> enc(result.steps); is PlanResult.Invalid -> throw IllegalStateException(result.errors.joinToString(" ")) }
         }
         // settings
         "setPref" -> { setPref(q.str("key"), q["value"]!!.jsonPrimitive); prefsJson(app.settings.prefs.first()) }
@@ -234,20 +234,27 @@ class WebBridge(private val a: MainActivity) {
 
     private suspend fun chat(q: JsonObject): JsonElement {
         val (apps, actions, _) = app.repo.snapshot()
-        val ctx = "Apps: " + apps.joinToString { "${it.label}=${it.packageName}" } + "\nActions: " + actions.joinToString { "${it.name}@${it.packageName}" }
+        val ctx = "Apps: " + (apps.map { it.label to it.packageName } + app.repo.installedApps().take(200).map { it.label to it.packageName }).distinct().joinToString { "${it.first}=${it.second}" } + "\nActions: " + actions.joinToString { "${it.name}@${it.packageName}" }
         val hist = q["history"]!!.jsonArray.map { it.jsonObject.str("role") to it.jsonObject.str("text") }
         val r = app.gemini.chat(hist, app.settings.prefs.first().model, ctx)
+        val errs = mutableListOf<String>()
+        val props = r.toolCalls.mapNotNull { c -> try { proposal(c) } catch (e: Exception) { errs += "I could not build that ${c.name} proposal (${e.message}). Try rephrasing."; null } }
         return buildJsonObject {
-            put("text", r.text)
-            putJsonArray("proposals") { r.toolCalls.forEach { c -> proposal(c)?.let { add(it) } } }
+            put("text", (listOf(r.text.trim()) + errs).filter { it.isNotBlank() }.joinToString("\n"))
+            putJsonArray("proposals") { props.forEach { add(it) } }
         }
     }
 
     private fun proposal(c: ToolCall): JsonObject? = when (c.name) {
-        "create_action" -> runCatching {
-            val steps = AppJson.decodeFromString<List<Step>>(c.args["stepsJson"]!!.jsonPrimitive.content)
-            buildJsonObject { put("kind", "action"); put("packageName", c.args["packageName"]!!.jsonPrimitive.content); put("name", c.args["name"]!!.jsonPrimitive.content); put("steps", enc(steps)) }
-        }.getOrNull()
+        "create_action" -> {
+            val pkg = c.args["packageName"]!!.jsonPrimitive.content
+            val planSteps = AppJson.decodeFromJsonElement<List<PlanStep>>(c.args["steps"] ?: throw IllegalArgumentException("it sent no steps"))
+            val known = app.repo.installedApps().map { it.packageName }.toSet() + pkg
+            when (val res = PlanValidator.validate(Plan("", planSteps), known)) {
+                is PlanResult.Ok -> buildJsonObject { put("kind", "action"); put("packageName", pkg); put("name", c.args["name"]!!.jsonPrimitive.content); put("steps", enc(res.steps)) }
+                is PlanResult.Invalid -> throw IllegalArgumentException(res.errors.joinToString(" "))
+            }
+        }
         "set_setting" -> buildJsonObject { put("kind", "setting"); put("key", c.args["key"]?.jsonPrimitive?.content ?: ""); put("value", c.args["value"]?.jsonPrimitive?.content ?: "") }
         else -> null
     }
