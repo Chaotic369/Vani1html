@@ -46,15 +46,15 @@ class Recorder(private val ownPackage: String) {
     fun onEvent(e: AccessibilityEvent) {
         if (!active.value) return
         val pkg = e.packageName?.toString() ?: return
-        if (pkg == ownPackage || pkg == "com.android.systemui") return
+        if (pkg == ownPackage || pkg == "com.android.systemui" || (targetPackage != null && pkg != targetPackage)) return
         val svc = VaniAccessibilityService.instance ?: return
         val dm = svc.resources.displayMetrics
         val src = e.source
         if (src?.isPassword == true) return            // never record password fields
         when (e.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> if (pkg != lastPkg) { flushText(); lastPkg = pkg; if (_steps.value.isEmpty() || _steps.value.last().type != StepType.LAUNCH || _steps.value.last().value != pkg) add(Step(StepType.LAUNCH, value = pkg)) }
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> { flushText(); add(Step(StepType.TAP, targetOf(src, dm.widthPixels, dm.heightPixels))) }
-            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> { flushText(); add(Step(StepType.LONG_PRESS, targetOf(src, dm.widthPixels, dm.heightPixels))) }
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> { if (src == null) return; flushText(); add(Step(StepType.TAP, targetOf(src, dm.widthPixels, dm.heightPixels))) }
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> { if (src == null) return; flushText(); add(Step(StepType.LONG_PRESS, targetOf(src, dm.widthPixels, dm.heightPixels))) }
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
                 if (e.isPassword) return
                 val t = targetOf(src, dm.widthPixels, dm.heightPixels).copy(text = null, contentDesc = src?.hintText?.toString())
@@ -62,7 +62,8 @@ class Recorder(private val ownPackage: String) {
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 val now = System.currentTimeMillis(); if (now - lastScroll < 800) return; lastScroll = now; flushText()
-                val dir = if (e.scrollDeltaY < 0 || (e.scrollDeltaY == 0 && e.scrollY < 0)) "up" else if (e.scrollDeltaY != 0) "down" else if (e.scrollDeltaX < 0) "left" else "right"
+                if (e.scrollDeltaY == 0) return   // ignore horizontal and zero-movement scroll events (they are noise)
+                val dir = if (e.scrollDeltaY < 0) "up" else "down"
                 add(Step(StepType.SCROLL, value = dir))
             }
         }
