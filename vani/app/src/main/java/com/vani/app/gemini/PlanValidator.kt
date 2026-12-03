@@ -32,7 +32,6 @@ object PlanValidator {
                 StepType.TAP, StepType.LONG_PRESS -> { if (!hasTarget) errors += "Step $n: ${type.name} needs a target."; Step(type, target) }
                 StepType.SET_TEXT -> {
                     if (p.value == null) errors += "Step $n: SET_TEXT needs value."
-                    if (!hasTarget) errors += "Step $n: SET_TEXT needs a target."
                     Step(type, target, p.value)
                 }
                 StepType.SCROLL, StepType.SWIPE -> { if (p.value?.lowercase() !in dirs) errors += "Step $n: direction must be up, down, left or right."; Step(type, value = p.value?.lowercase()) }
