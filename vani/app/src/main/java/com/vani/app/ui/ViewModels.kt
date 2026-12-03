@@ -86,7 +86,8 @@ class ChatVm @Inject constructor(private val gemini: GeminiClient, private val s
     private fun toProposal(c: ToolCall, apps: List<AppDef>): Proposal? = when (c.name) {
         "create_action" -> runCatching {
             val pkg = c.args["packageName"]!!.jsonPrimitive.content
-            val steps = AppJson.decodeFromString<List<Step>>(c.args["stepsJson"]!!.jsonPrimitive.content)
+            val planSteps = AppJson.decodeFromJsonElement<List<PlanStep>>(c.args["steps"]!!)
+            val steps = (PlanValidator.validate(Plan("", planSteps), repo.installedApps().map { it.packageName }.toSet() + pkg) as PlanResult.Ok).steps
             Proposal.NewAction(ActionDef(packageName = pkg, name = c.args["name"]!!.jsonPrimitive.content, steps = steps))
         }.getOrNull()
         "set_setting" -> Proposal.Setting(c.args["key"]?.jsonPrimitive?.content ?: "", c.args["value"]?.jsonPrimitive?.content ?: "")
