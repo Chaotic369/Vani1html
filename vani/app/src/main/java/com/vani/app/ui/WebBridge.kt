@@ -177,8 +177,11 @@ class WebBridge(private val a: MainActivity) {
         }
         "draft" -> {
             val pkg = q.str("p"); val label = app.repo.snapshot().first.firstOrNull { it.packageName == pkg }?.label ?: pkg
-            val plan = app.gemini.plan("In $label ($pkg): ${q.str("text")}", listOf(AppDef(pkg, label)), app.settings.prefs.first().model)
-            when (val v = PlanValidator.validate(plan, setOf(pkg))) { is PlanResult.Ok -> enc(v.steps); is PlanResult.Invalid -> throw IllegalStateException(v.errors.joinToString(" ")) }
+            val model = app.settings.prefs.first().model; val cmd = "In $label ($pkg): ${q.str("text")}"
+                        val first = PlanValidator.validate(app.gemini.plan(cmd, listOf(AppDef(pkg, label)), model), setOf(pkg))
+                        // One automatic retry that tells Gemini exactly what was wrong with its first plan.
+                        val result = if (first is PlanResult.Invalid) PlanValidator.validate(app.gemini.plan(cmd + "\nYour previous plan was rejected: " + first.errors.joinToString(" ") + " Return a corrected plan.", listOf(AppDef(pkg, label)), model), setOf(pkg)) else first
+                        when (result) { is PlanResult.Ok -> enc(result.steps); is PlanResult.Invalid -> throw IllegalStateException(result.errors.joinToString(" ")) }
         }
         // settings
         "setPref" -> { setPref(q.str("key"), q["value"]!!.jsonPrimitive); prefsJson(app.settings.prefs.first()) }

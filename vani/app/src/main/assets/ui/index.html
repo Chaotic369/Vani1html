@@ -486,11 +486,11 @@ function appCard(ap){
   if(open){
     body='<div class="abody"><span class="albl">Actions</span><div class="agrid">'
      +acts.map(x=>'<button class="chip" data-a="openAct" data-id="'+x.id+'">'+ic(x.steps.length?'play':'sliders')+'<span>'+esc(x.name)+(x.steps.length?'':'<small>Set up</small>')+'</span></button>').join('')
-     +'<button class="chip" data-a="newAct" data-p="'+esc(p)+'">'+ic('plus')+'<span>New action</span></button></div>'
+     +'</div>'+(acts.length?'':'<div class="mut">No actions yet. Messaging, calling and opening apps already work by voice. Add an action only for custom tasks.</div>')
      +'<span class="albl">Contacts · “Vani, call mom”</span>'
      +S.aliases.map(c=>'<div class="ctrow"><div>“'+esc(c.alias)+'” → '+esc(c.contactName)+'<div class="mut">'+esc(c.number)+'</div></div><button class="chip" data-a="delAlias" data-al="'+esc(c.alias)+'" aria-label="Delete shortcut">'+ic('x')+'</button></div>').join('')
      +'<input class="f" data-in="ctq" placeholder="Search device contacts"><input class="f" data-in="cta" placeholder="Spoken name, e.g. mom (default: contact name)" style="display:none"><div class="ctres"></div>'
-     +'<div class="row"><button class="btn sp" data-a="rec" data-p="'+esc(p)+'">'+ic('rec')+' Record</button><button class="btn g sp" data-a="newAct" data-p="'+esc(p)+'" data-ai="1">'+ic('spark')+' Ask AI</button></div>'
+     +'<div class="row"><button class="btn sp" data-a="newAct" data-p="'+esc(p)+'" data-ai="1">'+ic('spark')+' Describe it</button><button class="btn g sp" data-a="rec" data-p="'+esc(p)+'">'+ic('rec')+' Record</button></div>'
      +'<button class="btn d" data-a="rm" data-p="'+esc(p)+'">'+ic('trash')+' '+(S.rm===p?'Tap again to remove '+esc(ap.label)+' and its actions':'Remove')+'</button></div>';
   }
   return '<div class="card acard '+(open?'open':'')+'"><button class="ahead" data-a="togApp" data-p="'+esc(p)+'">'+appIcon(p)+'<span class="sp"><b>'+esc(ap.label)+'</b><span class="mono">'+esc(p)+'</span></span><span class="chip cnt">'+acts.length+'</span><span class="chev">'+ic('chev')+'</span></button>'+body+'</div>';
@@ -513,10 +513,13 @@ function runInputs(){const m={};document.querySelectorAll('#shb [data-in=rv]').f
 function renderEditor(){
   const e=ED;if(!e)return;const ap=S.apps.find(a=>a.packageName===e.p);
   openSheet('<div class="row"><h3 class="sp">'+(e.rec?'Review recording':'Action for '+esc(ap?ap.label:e.p))+'</h3><button class="chip" data-a="closeSheet">Close</button></div>'
-   +'<input class="f" data-in="edname" placeholder="Action name, e.g. Message {contact}" value="'+esc(e.name)+'"><div class="mut">Use {name} inside text to ask for a value each run.</div>'
-   +e.steps.map(stepCard).join('')
-   +'<span class="albl">Add step</span><div class="chips">'+Object.keys(LABEL).map(t=>'<button class="chip" data-a="addStep" data-t="'+t+'">'+LABEL[t]+'</button>').join('')+'</div>'
-   +(e.rec?'':'<span class="albl">Draft with AI</span><textarea class="f" data-in="aiq" rows="2" placeholder="Describe what it should do">'+esc(e.ai||'')+'</textarea><button class="btn g" data-a="aiDraft">'+ic('spark')+' Ask AI for steps</button><div class="mut" id="aiMsg">'+esc(e.aiMsg||'')+'</div>')
+   +(e.rec?'':'<span class="albl">What should it do?</span><textarea class="f" data-in="aiq" rows="3" placeholder="e.g. Open the chat with {contact}, type {message}, press Send">'+esc(e.ai||'')+'</textarea><button class="btn" data-a="aiDraft">'+ic('spark')+' '+(e.steps.length?'Redo with AI':'Create with AI')+'</button><div class="mut" id="aiMsg">'+esc(e.aiMsg||'')+'</div>')
+      +'<input class="f" data-in="edname" placeholder="Action name, e.g. Message {contact}" value="'+esc(e.name)+'"><div class="mut">Use {name} inside text to ask for a value each run.</div>'
+      +((e.adv||e.rec)?e.steps.map(stepCard).join('')
+        +'<span class="albl">Add step</span><div class="chips">'+Object.keys(LABEL).map(t=>'<button class="chip" data-a="addStep" data-t="'+t+'">'+LABEL[t]+'</button>').join('')+'</div>'
+        +(e.rec?'':'<button class="btn g" data-a="togAdv">Hide steps</button>')
+       :(e.steps.length?'<span class="albl">Steps</span><ol style="padding:10px 12px 10px 32px;border-radius:14px;background:rgba(127,127,127,.09);overflow-wrap:anywhere;font-size:13px">'+e.steps.map(s=>'<li>'+esc(sdesc(s))+'</li>').join('')+'</ol>':'')
+        +'<button class="btn g" data-a="togAdv">'+ic('sliders')+' Edit steps by hand</button>')
    +'<div class="row"><button class="btn g sp" data-a="closeSheet">Discard</button><button class="btn sp" id="edSave" data-a="saveEd">Save</button></div>');
   edReady();
 }
@@ -636,7 +639,8 @@ const ACT={
   stDn(d){const i=+d.i;if(i<ED.steps.length-1){[ED.steps[i+1],ED.steps[i]]=[ED.steps[i],ED.steps[i+1]];renderEditor()}},
   stDel(d){ED.steps.splice(+d.i,1);renderEditor()},
   async stTest(d){const i=+d.i,o=$('tr'+i);o.textContent='Testing…';try{const r=await native('testStep',{step:cleanSteps([ED.steps[i]])[0]});o.className='mut sp '+(String(r).startsWith('OK')?'ok':'bad');o.textContent=r}catch(e){o.className='mut sp bad';o.textContent=e.message}},
-  async aiDraft(){const m=$('aiMsg');if(!(ED.ai||'').trim()){m.textContent='Describe what it should do first.';return}m.textContent='Thinking…';try{ED.steps=await native('draft',{p:ED.p,text:ED.ai});ED.aiMsg='Draft added. Review every step before saving.';renderEditor()}catch(e){m.textContent=e.message}},
+  async aiDraft(){const m=$('aiMsg');if(!(ED.ai||'').trim()){m.textContent='Describe what it should do first.';return}m.textContent='Thinking…';try{ED.steps=await native('draft',{p:ED.p,text:ED.ai});if(!ED.name.trim())ED.name=ED.ai.trim().replace(/\s+/g,' ').slice(0,40);ED.aiMsg='Done. Check the steps below, then Save.';renderEditor()}catch(e){m.textContent=e.message}},
+    togAdv(){ED.adv=!ED.adv;renderEditor()},
   async saveEd(){const e=ED;await native('saveAction',{action:{id:e.id,packageName:e.p,name:e.name.trim(),steps:cleanSteps(e.steps),phrases:e.phrases||[]}}).catch(fail);closeSheet();reload()},
   pick(){openPick()},
   async pickApp(d){const n=await native('addApp',{p:d.p,label:d.l,manual:false}).catch(fail);closeSheet();S.open.add(d.p);reload()},
