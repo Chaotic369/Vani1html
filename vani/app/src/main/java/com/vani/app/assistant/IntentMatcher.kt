@@ -6,8 +6,8 @@ sealed interface LocalIntent {
     data class RunAction(val action: ActionDef, val inputs: Map<String, String>) : LocalIntent
     data class NeedInputs(val action: ActionDef, val known: Map<String, String>, val missing: List<String>) : LocalIntent
     data class OpenApp(val app: AppDef) : LocalIntent
-        /** "message <contact> <text>": [rest] still holds contact + text together; the Controller splits it using the phone's contacts. */
-        data class Message(val packageName: String, val rest: String) : LocalIntent
+    /** "message <contact> <text>": [rest] still holds contact + text together; the Controller splits it using the phone's contacts. */
+    data class Message(val packageName: String, val rest: String) : LocalIntent
     data class CallContact(val alias: ContactAlias) : LocalIntent
     data class NeedsSetup(val action: ActionDef) : LocalIntent
     data object None : LocalIntent
@@ -19,8 +19,8 @@ class IntentMatcher(
 ) {
     private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}\\{\\} ]"), " ").replace(Regex("\\s+"), " ").trim()
     private val fillers = Regex("^(vani|hey vani|ok vani|please|can you|could you)\\s+")
-        private val rawFillers = Regex("""^(?:(?:hey |ok )?vani[,\s]+)?(?:(?:please|can you|could you)\s+)*""", RegexOption.IGNORE_CASE)
-        private val messageRx = Regex("""^(?:(?:open|launch|start)\s+(\w+)\s+(?:and\s+)?)?(?:send\s+(?:a\s+)?(?:message|msg|text)(?:\s+to)?|message|msg|text|whatsapp)\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val rawFillers = Regex("""^(?:(?:hey |ok )?vani[,\s]+)?(?:(?:please|can you|could you)\s+)*""", RegexOption.IGNORE_CASE)
+    private val messageRx = Regex("""^(?:(?:open|launch|start)\s+(\w+)\s+(?:and\s+)?)?(?:send\s+(?:a\s+)?(?:message|msg|text)(?:\s+to)?|message|msg|text|whatsapp)\s+(.+)$""", RegexOption.IGNORE_CASE)
 
     fun match(raw: String): LocalIntent {
         var c = norm(raw)
@@ -50,12 +50,12 @@ class IntentMatcher(
             return if (missing.isEmpty()) LocalIntent.RunAction(a, known) else LocalIntent.NeedInputs(a, known, missing)
         }
         // 2b. built-in WhatsApp message (case of the text is kept): "message RCB hi", "open WhatsApp message RCB hi"
-                val rawClean = raw.trim().replace(Regex("\\s+"), " ").replace(rawFillers, "")
-                messageRx.find(rawClean)?.let { m ->
-                    val hint = m.groupValues[1].lowercase()
-                    if (hint.isEmpty() || hint == "whatsapp" || hint == "wa") return LocalIntent.Message("com.whatsapp", m.groupValues[2].trim())
-                }
-                // 3. "open <app>"
+        val rawClean = raw.trim().replace(Regex("\\s+"), " ").replace(rawFillers, "")
+        messageRx.find(rawClean)?.let { m ->
+            val hint = m.groupValues[1].lowercase()
+            if (hint.isEmpty() || hint == "whatsapp" || hint == "wa") return LocalIntent.Message("com.whatsapp", m.groupValues[2].trim())
+        }
+        // 3. "open <app>"
         Regex("^(open|launch|start)\\s+(.+)$").find(c)?.let { m ->
             val q = m.groupValues[2]
             (apps.firstOrNull { norm(it.label) == q } ?: apps.firstOrNull { norm(it.label).startsWith(q) } ?: apps.firstOrNull { it.packageName == q })
